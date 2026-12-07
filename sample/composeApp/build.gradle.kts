@@ -8,15 +8,14 @@ plugins {
     alias(libs.plugins.multiplatform)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.compose)
-    alias(libs.plugins.android.application)
 }
 
 
 kotlin {
     jvmToolchain(17)
 
-    @Suppress("DEPRECATION")
-    androidTarget()
+    // No Android target since AGP 9: an Android app can no longer be a kotlin.multiplatform module,
+    // and this sample is not worth a separate androidApp module in this fork (desktop/web/iOS only).
     jvm()
     js(IR) {
         outputModuleName.set("composeApp")
@@ -73,10 +72,6 @@ kotlin {
             implementation(libs.platformtools.darkmodedetector)
         }
 
-        androidMain.dependencies {
-            implementation(libs.androidx.activityCompose)
-            implementation(libs.androidx.core)
-        }
 
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
@@ -88,23 +83,6 @@ kotlin {
     }
 }
 
-dependencies {
-    debugImplementation(compose.uiTooling)
-}
-
-android {
-    namespace = "sample.app"
-    compileSdk = 36
-
-    defaultConfig {
-        minSdk = libs.versions.android.minSdk.get().toInt()
-        targetSdk = 36
-
-        applicationId = "sample.app.androidApp"
-        versionCode = 1
-        versionName = "1.0.0"
-    }
-}
 
 compose.desktop {
     application {
@@ -154,9 +132,5 @@ tasks.register<Exec>("runIos") {
     doFirst {
         println("Running iOS app in simulator...")
     }
-}
-
-dependencies {
-    debugImplementation(compose.uiTooling)
 }
 

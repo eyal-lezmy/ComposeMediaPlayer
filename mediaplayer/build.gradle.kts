@@ -7,7 +7,7 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBuildType
 
 plugins {
     alias(libs.plugins.multiplatform)
-    alias(libs.plugins.android.library)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.compose)
     alias(libs.plugins.vannitktech.maven.publish)
@@ -32,8 +32,21 @@ tasks.withType<DokkaTask>().configureEach {
 
 kotlin {
     jvmToolchain(17)
-    @Suppress("DEPRECATION")
-    androidTarget { publishLibraryVariants("release") }
+    // AGP 9: the Android target of a KMP library is the `com.android.kotlin.multiplatform.library`
+    // plugin's `android {}` block — single variant (release-only publication is implicit), host
+    // tests opt-in.
+    // `androidLibrary`, not AGP's newer `android` spelling: on KGP 2.3.x `android {}` resolves to
+    // KGP's own deprecated `android()` target function, which has none of these properties.
+    androidLibrary {
+        namespace = "io.github.kdroidfilter.composemediaplayer"
+        compileSdk = 36
+        minSdk = libs.versions.android.minSdk.get().toInt()
+        withHostTest {}
+        // Off by default on this plugin; src/androidMain/res holds the PlayerView layouts.
+        androidResources {
+            enable = true
+        }
+    }
     jvm()
     js {
         browser()
@@ -100,7 +113,7 @@ kotlin {
             implementation(libs.androidx.core)
         }
 
-        androidUnitTest.dependencies {
+        getByName("androidHostTest").dependencies {
             implementation(kotlin("test"))
             implementation(kotlin("test-junit"))
             implementation(libs.kotlinx.coroutines.test)
@@ -159,15 +172,6 @@ kotlin {
         }
     }
 
-}
-
-android {
-    namespace = "io.github.kdroidfilter.composemediaplayer"
-    compileSdk = 36
-
-    defaultConfig {
-        minSdk = libs.versions.android.minSdk.get().toInt()
-    }
 }
 
 val nativeResourceDir = layout.projectDirectory.dir("src/jvmMain/resources")
