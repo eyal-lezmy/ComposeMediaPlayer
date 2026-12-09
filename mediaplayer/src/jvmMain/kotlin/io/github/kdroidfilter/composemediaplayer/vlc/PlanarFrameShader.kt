@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.skiaShader
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
@@ -106,9 +107,9 @@ internal object PlanarFrameShader {
         return effect.makeShader(
             uniforms = Data.makeFromBytes(uniforms.array()),
             children = arrayOf(
-                ImageShader(frame.y, TileMode.Clamp, TileMode.Clamp),
-                ImageShader(frame.u, TileMode.Clamp, TileMode.Clamp),
-                ImageShader(frame.v, TileMode.Clamp, TileMode.Clamp),
+                ImageShader(frame.y, TileMode.Clamp, TileMode.Clamp).skiaShader,
+                ImageShader(frame.u, TileMode.Clamp, TileMode.Clamp).skiaShader,
+                ImageShader(frame.v, TileMode.Clamp, TileMode.Clamp).skiaShader,
             ),
             localMatrix = null,
         )
