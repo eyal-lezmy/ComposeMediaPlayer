@@ -17,7 +17,7 @@ kotlin {
     // No Android target since AGP 9: an Android app can no longer be a kotlin.multiplatform module,
     // and this sample is not worth a separate androidApp module in this fork (desktop/web/iOS only).
     jvm()
-    js(IR) {
+    js {
         outputModuleName.set("composeApp")
         browser {
             val rootDirPath = project.rootDir.path
@@ -62,20 +62,19 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(compose.material3)
-            implementation(compose.components.uiToolingPreview)
+            implementation(libs.compose.runtime)
+            implementation(libs.compose.foundation)
+            implementation(libs.compose.material3)
+            implementation(libs.compose.components.ui.tooling.preview)
             implementation(project(":mediaplayer"))
-            implementation(compose.materialIconsExtended)
+            implementation(libs.compose.material.icons.extended)
             implementation(libs.filekit.dialogs.compose)
             implementation(libs.platformtools.darkmodedetector)
         }
 
 
-        jvmMain.dependencies {
-            implementation(compose.desktop.currentOs)
-        }
+        // No jvmMain `compose.desktop.currentOs` (deprecated in CMP 1.13): `compose.ui`, through
+        // the mediaplayer, brings skiko-awt-runtime-all.
         webMain.dependencies {
             implementation(libs.kotlinx.browser)
 

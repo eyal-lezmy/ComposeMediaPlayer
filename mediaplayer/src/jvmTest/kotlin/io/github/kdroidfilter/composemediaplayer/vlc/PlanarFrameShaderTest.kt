@@ -1,6 +1,8 @@
 package io.github.kdroidfilter.composemediaplayer.vlc
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -9,6 +11,7 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import kotlin.math.abs
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -21,6 +24,18 @@ import kotlin.test.assertTrue
  * limited-range content, or BT.601 coefficients on an HD frame: the picture simply looks wrong.
  */
 class PlanarFrameShaderTest {
+
+    /**
+     * Since Compose Multiplatform 1.13, `ImageShader` goes through a graphics registry that a
+     * window or a compose scene fills in when it starts. This test draws with Skia directly and
+     * opens neither, so it registers the Skiko implementation itself. Without this it fails with
+     * "No Compose UI graphics implementation is registered".
+     */
+    @OptIn(InternalComposeUiApi::class)
+    @BeforeTest
+    fun registerComposeGraphics() {
+        registerSkikoComposeImplementation()
+    }
 
     @Test
     fun convertsLimitedRangeYuvToRgb() {

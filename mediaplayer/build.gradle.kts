@@ -34,10 +34,9 @@ kotlin {
     jvmToolchain(17)
     // AGP 9: the Android target of a KMP library is the `com.android.kotlin.multiplatform.library`
     // plugin's `android {}` block — single variant (release-only publication is implicit), host
-    // tests opt-in.
-    // `androidLibrary`, not AGP's newer `android` spelling: on KGP 2.3.x `android {}` resolves to
-    // KGP's own deprecated `android()` target function, which has none of these properties.
-    androidLibrary {
+    // tests opt-in. (Spelled `androidLibrary {}` until KGP 2.5 dropped its own `android()` target
+    // function, which used to shadow this block.)
+    android {
         namespace = "io.github.kdroidfilter.composemediaplayer"
         compileSdk = 36
         minSdk = libs.versions.android.minSdk.get().toInt()
@@ -65,7 +64,7 @@ kotlin {
     ).forEach { target ->
         target.compilations.getByName("main") {
             // The default file path is src/nativeInterop/cinterop/<interop-name>.def
-            val nskeyvalueobserving by cinterops.creating
+            cinterops.create("nskeyvalueobserving")
         }
     }
 
@@ -90,8 +89,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(compose.runtime)
-            implementation(compose.foundation)
+            implementation(libs.compose.runtime)
+            implementation(libs.compose.foundation)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.coroutines.test)
             api(libs.filekit.core)
@@ -136,9 +135,8 @@ kotlin {
             implementation(kotlin("test"))
             implementation(kotlin("test-junit"))
             implementation(libs.kotlinx.coroutines.test)
-            // Skia's native binary for this host: PlanarFrameShaderTest renders real pixels through
-            // the YUV shader, and skiko throws LibraryLoadException without it.
-            implementation(compose.desktop.currentOs)
+            // No `compose.desktop.currentOs` (deprecated in CMP 1.13): `compose.ui` brings
+            // skiko-awt-runtime-all, the Skia binary PlanarFrameShaderTest needs to render pixels.
         }
 
         iosMain.dependencies {
@@ -151,7 +149,7 @@ kotlin {
 
         webMain.dependencies {
             implementation(libs.kotlinx.browser)
-            implementation(compose.ui)
+            implementation(libs.compose.ui)
 
         }
 
@@ -175,7 +173,7 @@ kotlin {
 
 val nativeResourceDir = layout.projectDirectory.dir("src/jvmMain/resources")
 
-val buildNativeMacOs by tasks.registering(Exec::class) {
+val buildNativeMacOs = tasks.register<Exec>("buildNativeMacOs") {
     description = "Compiles the Swift native library into macOS dylibs (arm64 + x64)"
     group = "build"
     val hasPrebuilt = nativeResourceDir
@@ -192,7 +190,7 @@ val buildNativeMacOs by tasks.registering(Exec::class) {
     commandLine("bash", "build.sh")
 }
 
-val buildNativeWindows by tasks.registering(Exec::class) {
+val buildNativeWindows = tasks.register<Exec>("buildNativeWindows") {
     description = "Compiles the C++ native library into Windows DLLs (x64 + ARM64)"
     group = "build"
     val hasPrebuilt = nativeResourceDir

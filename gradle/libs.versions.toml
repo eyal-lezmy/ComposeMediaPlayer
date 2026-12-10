@@ -11,6 +11,9 @@ kotlinx-coroutines = "1.11.0"
 kotlinxBrowserWasmJs = "0.5.0"
 kotlinxDatetime = "0.7.1-0.6.x-compat"
 compose = "1.13.0"
+# Versioned apart from Compose Multiplatform since CMP 1.10; same values as Okamp.tv's catalog.
+material3 = "1.13.0"
+materialIconsExtended = "1.7.3"
 androidx-activityCompose = "1.12.2"
 androidx-core = "1.17.0"
 media3Exoplayer = "1.9.0"
@@ -24,6 +27,14 @@ android-minSdk="23"
 
 [libraries]
 
+# Compose Multiplatform artifacts, spelled out: the plugin's `compose.runtime` / `compose.ui` / …
+# accessors are deprecated since CMP 1.10 ("Specify dependency directly").
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose" }
+compose-components-ui-tooling-preview = { module = "org.jetbrains.compose.components:components-ui-tooling-preview", version.ref = "compose" }
+compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "material3" }
+compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIconsExtended" }
 androidcontextprovider = { module = "io.github.kdroidfilter:androidcontextprovider", version.ref = "androidcontextprovider" }
 androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3Exoplayer" }
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3Exoplayer" }
