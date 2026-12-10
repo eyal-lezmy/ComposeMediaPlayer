@@ -192,11 +192,23 @@ object VlcNativeInit {
             }
     }
 
+    /**
+     * Whether libVLC is bundled for the OS/arch this JVM runs on — only macOS arm64 today. Cheap: it
+     * reads two system properties and loads nothing, so a caller can pick another backend (or tell
+     * the user) before [factory] would throw.
+     */
+    val isBundledForThisPlatform: Boolean
+        get() {
+            val os = System.getProperty("os.name").orEmpty().lowercase()
+            val arch = System.getProperty("os.arch").orEmpty().lowercase()
+            return os.contains("mac") && (arch == "aarch64" || arch == "arm64")
+        }
+
     private fun currentPlatformDir(): String {
         val os = System.getProperty("os.name").lowercase()
         val arch = System.getProperty("os.arch").lowercase()
         return when {
-            os.contains("mac") && (arch == "aarch64" || arch == "arm64") -> "darwin-aarch64"
+            isBundledForThisPlatform -> "darwin-aarch64"
             os.contains("mac") -> throw UnsupportedOperationException(
                 "Bundled libVLC not shipped for macOS $arch yet (only arm64 is bundled)."
             )

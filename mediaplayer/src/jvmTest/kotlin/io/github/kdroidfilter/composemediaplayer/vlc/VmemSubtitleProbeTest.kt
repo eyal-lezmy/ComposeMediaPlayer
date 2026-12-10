@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import org.junit.Assume.assumeTrue
 import kotlin.test.assertTrue
 
 /**
@@ -40,6 +41,8 @@ class VmemSubtitleProbeTest {
 
     @Test
     fun aSubtitleReachesThePlanarSurface() {
+        // No libVLC bundled for this host (only macOS arm64 so far): nothing to measure here.
+        assumeTrue("no bundled libVLC for this platform", VlcNativeInit.isBundledForThisPlatform)
         val fixture = fixtureFile()
         val result = probe(fixture, planar = true)
         println("planar probe: $result")
