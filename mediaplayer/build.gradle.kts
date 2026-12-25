@@ -38,7 +38,11 @@ kotlin {
     // function, which used to shadow this block.)
     android {
         namespace = "io.github.kdroidfilter.composemediaplayer"
-        compileSdk = 36
+        // Same as the app's: the Compose/AndroidX AARs it resolves in the composite build require 37+,
+        // and only a release build checks it (checkAndroidMainAarMetadata).
+        compileSdk {
+            version = release(37) { minorApiLevel = 1 }
+        }
         minSdk = libs.versions.android.minSdk.get().toInt()
         withHostTest {}
         // Off by default on this plugin; src/androidMain/res holds the PlayerView layouts.
