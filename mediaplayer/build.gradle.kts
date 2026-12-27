@@ -69,6 +69,21 @@ kotlin {
         target.compilations.getByName("main") {
             // The default file path is src/nativeInterop/cinterop/<interop-name>.def
             cinterops.create("nskeyvalueobserving")
+            // The vendored VLC engine (see vlckit/README.md). An app that links a static framework must
+            // embed the xcframework in its own Xcode target. The linker options only serve test
+            // executables, which Gradle links and runs straight from this directory. They sit in the
+            // .def because that is the only place they reach the klib, hence its consumers, from.
+            val slice = if (target.name == "iosArm64") "ios-arm64" else "ios-arm64-simulator"
+            val vlcKitDir = layout.projectDirectory.dir("vlckit/MobileVLCKit.xcframework/$slice").asFile.path
+            val vlcKitDef = tasks.register<Copy>("vlcKitDef-${target.name}") {
+                from("src/nativeInterop/cinterop/MobileVLCKit.def")
+                into(layout.buildDirectory.dir("cinterop-def/${target.name}"))
+                expand("vlcKitDir" to vlcKitDir)
+            }
+            cinterops.create("MobileVLCKit") {
+                definitionFile.fileProvider(vlcKitDef.map { it.destinationDir.resolve("MobileVLCKit.def") })
+                compilerOpts("-F$vlcKitDir")
+            }
         }
     }
 

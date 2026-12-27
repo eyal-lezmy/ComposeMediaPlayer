@@ -14,6 +14,8 @@ import co.touchlab.kermit.Logger
 import io.github.kdroidfilter.composemediaplayer.subtitle.ComposeSubtitleLayer
 import io.github.kdroidfilter.composemediaplayer.util.toCanvasModifier
 import io.github.kdroidfilter.composemediaplayer.util.toTimeMs
+import io.github.kdroidfilter.composemediaplayer.vlc.VlcKitSurface
+import io.github.kdroidfilter.composemediaplayer.vlc.VlcKitVideoPlayerState
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -72,7 +74,15 @@ fun VideoPlayerSurfaceImpl(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        if (playerState.hasMedia) {
+        if (playerState is VlcKitVideoPlayerState) {
+            // Present before the media is: libVLC needs its view when it creates the video output.
+            VlcKitSurface(
+                state = playerState,
+                contentScale = contentScale,
+                active = playerState.isFullscreen == isInFullscreenView,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (playerState.hasMedia) {
             UIKitView(
                 modifier = contentScale.toCanvasModifier(
                     aspectRatio = playerState.aspectRatio,

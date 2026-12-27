@@ -1,0 +1,4 @@
+language = Objective-C
+modules = MobileVLCKit
+package = cocoapods.MobileVLCKit
+linkerOpts = "-F${vlcKitDir}" -framework MobileVLCKit -rpath "${vlcKitDir}"
