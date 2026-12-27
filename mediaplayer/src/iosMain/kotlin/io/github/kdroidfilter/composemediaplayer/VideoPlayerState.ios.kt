@@ -488,6 +488,9 @@ open class DefaultVideoPlayerState: VideoPlayerState {
 
                 // Create the final player with the fully loaded asset
                 val newPlayer = AVPlayer(playerItem = playerItem).apply {
+                    // With the host app's `audio` background mode, the sound outlives the screen.
+                    audiovisualBackgroundPlaybackPolicy =
+                        AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible
                     volume = this@DefaultVideoPlayerState.volume
                     // Don't set rate here, as it can cause auto-play
                     actionAtItemEnd = AVPlayerActionAtItemEndNone

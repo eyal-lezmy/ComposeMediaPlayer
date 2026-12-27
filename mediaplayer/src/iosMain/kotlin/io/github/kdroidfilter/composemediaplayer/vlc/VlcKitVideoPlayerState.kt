@@ -32,6 +32,7 @@ import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionCategoryPlayback
 import platform.AVFAudio.AVAudioSessionModeMoviePlayback
 import platform.AVFAudio.setActive
+import platform.Foundation.NSBundle
 import platform.Foundation.NSNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
@@ -82,6 +83,7 @@ class VlcKitVideoPlayerState : VideoPlayerState {
     private var ended = false
     private var pauseOnceOpened = false
     private var resumeOnForeground = false
+    private var videoTrackBeforeBackground: Int? = null
     private var lengthMs = 0L
 
     override var hasMedia: Boolean by mutableStateOf(false)
@@ -142,17 +144,34 @@ class VlcKitVideoPlayerState : VideoPlayerState {
     )
     override var subtitleBackgroundColor: Color by mutableStateOf(Color.Black.copy(alpha = 0.5f))
 
-    // The app has no background mode, so iOS suspends it; libVLC must not be mid-render by then.
+    // Off screen, libVLC must not render. With the `audio` background mode the sound goes on and only
+    // the picture stops; without it iOS suspends the app, so playback has to pause.
+    private val playsInBackground: Boolean =
+        (NSBundle.mainBundle.objectForInfoDictionaryKey("UIBackgroundModes") as? List<*>)
+            ?.contains("audio") == true
+
     private val lifecycleObservers = listOf(
         NSNotificationCenter.defaultCenter.addObserverForName(
             UIApplicationDidEnterBackgroundNotification, null, null,
         ) { _ ->
-            resumeOnForeground = isPlaying
-            if (isPlaying) player.pause()
+            if (playsInBackground) {
+                videoTrackBeforeBackground = player.currentVideoTrackIndex
+                player.currentVideoTrackIndex = TRACK_DISABLED
+            } else {
+                resumeOnForeground = isPlaying
+                if (isPlaying) player.pause()
+            }
         },
         NSNotificationCenter.defaultCenter.addObserverForName(
             UIApplicationWillEnterForegroundNotification, null, null,
         ) { _ ->
+            videoTrackBeforeBackground?.let { track ->
+                player.currentVideoTrackIndex = track
+                // A decoder started between two key frames shows garbage until the next one. Seeking
+                // to where playback already is makes libVLC start from the key frame before it.
+                player.position = player.position
+            }
+            videoTrackBeforeBackground = null
             if (resumeOnForeground) play()
             resumeOnForeground = false
         },
