@@ -42,10 +42,7 @@ class VlcVideoPlayerStateTest {
         )
         state.dispose()
 
-        // NB: framesPublished / currentFrameState can't be asserted here — org.jetbrains.skia.Bitmap
-        // needs Skiko's native runtime, which only initialises inside a running Compose app, not a bare
-        // unit-test JVM. Decode+delivery (framesReceived) is the meaningful headless signal; the Skia
-        // copy + on-screen render is verified by a Compose UI test.
+        assertTrue(state.framesPublished.get() > 0, "no Skia frame published")
         assertTrue(err == null, "backend reported error: $err")
         assertTrue(playing, "backend never reached isPlaying")
         assertTrue(received > 3, "libVLC delivered no video frames to the render callback (got $received)")
@@ -77,7 +74,11 @@ class VlcVideoPlayerStateTest {
         val onFirstOpen = state.awaitNativeVolume()
 
         // The zap: a second openUri on the same player, with nothing touching `volume` in between.
+        val previous = state.framesPublished.get()
         state.openUri(url, InitialPlayerState.PLAY)
+        val deadline = System.currentTimeMillis() + 15_000
+        while (state.framesPublished.get() < previous + 10 && System.currentTimeMillis() < deadline) Thread.sleep(100)
+        assertTrue(state.framesPublished.get() >= previous + 10, "second media never produced video")
         val onSecondOpen = state.awaitNativeVolume()
         state.dispose()
 

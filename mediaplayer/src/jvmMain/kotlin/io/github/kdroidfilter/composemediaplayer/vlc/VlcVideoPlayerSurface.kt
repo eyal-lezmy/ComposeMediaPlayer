@@ -4,8 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -34,24 +32,21 @@ fun VlcVideoPlayerSurface(
         // While fullscreen, only the fullscreen window draws frames — the windowed surface stays
         // black behind it rather than decoding the same picture into two canvases.
         if (playerState.hasMedia && (!playerState.isFullscreen || isInFullscreenWindow)) {
-            val currentFrame by remember(playerState) { playerState.currentFrameState }
-            val planarFrame by remember(playerState) { playerState.currentPlanarFrameState }
             val canvasModifier = contentScale.toCanvasModifier(
                 playerState.aspectRatio, playerState.metadata.width, playerState.metadata.height
             )
-            currentFrame?.let { frame ->
-                Canvas(modifier = canvasModifier) {
+            // Read at draw time on Main. A frame captured by composition can be several swaps
+            // old by the time the canvas draws, and the decoder may already be reusing it.
+            Canvas(modifier = canvasModifier) {
+                playerState.currentFrameState.value?.let { frame ->
                     drawScaledImage(
                         image = frame,
                         dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                         contentScale = contentScale,
                     )
                 }
-            }
-            // Planar frames carry the captions libVLC drew into them (ADR 0041); they are recombined
-            // on the GPU rather than converted to BGRA on a libVLC thread.
-            planarFrame?.let { frame ->
-                Canvas(modifier = canvasModifier) {
+                // Planar frames carry libVLC's captions (ADR 0041) and are recombined on the GPU.
+                playerState.currentPlanarFrameState.value?.let { frame ->
                     with(PlanarFrameShader) {
                         if (contentScale == ContentScale.Crop) {
                             // Cover the canvas, then sample only the part of the frame that fits it —

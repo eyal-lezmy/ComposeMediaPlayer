@@ -1,12 +1,5 @@
 package io.github.kdroidfilter.composemediaplayer.vlc
 
-import uk.co.caprica.vlcj.player.base.MediaPlayer
-import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormat
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormatCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.RenderCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.format.RV32BufferFormat
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -14,7 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Plays a remote mkv end-to-end through the **bundled** libVLC and vlcj's callback surface: native load
+ * Plays a remote mkv end-to-end through the **bundled** libVLC and the RV32 callback surface: native load
  * (libvlccore preload + plugin path), any HTTP redirect/byte-range handling, Matroska demux, decode, and
  * RV32 frame delivery. Headless — no Compose, no GUI.
  *
@@ -30,31 +23,26 @@ class VlcCallbackPlaybackTest {
             return
         }
 
-        val factory = VlcNativeInit.factory()
-        val player = factory.mediaPlayers().newEmbeddedMediaPlayer()
-
         val frames = AtomicInteger(0)
         val playing = AtomicBoolean(false)
         val errored = AtomicBoolean(false)
         val length = AtomicLong(0)
 
-        val bufferFormatCallback = object : BufferFormatCallback {
-            override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat =
-                RV32BufferFormat(sourceWidth, sourceHeight)
-
-            override fun allocatedBuffers(buffers: Array<ByteBuffer>) {}
+        val player = VlcPlayer(
+            VlcNativeInit.factory(),
+            VlcVideoOutput(VlcSurfaceFormat.Packed) { frames.incrementAndGet() },
+            { type, ms, _ ->
+                when (type) {
+                    LibVlc.PLAYING -> playing.set(true)
+                    LibVlc.ERROR -> errored.set(true)
+                    LibVlc.LENGTH -> length.set(ms)
+                }
+            },
+        )
+        player.submit {
+            setVolume(0)
+            if (!open(url)) errored.set(true)
         }
-        val renderCallback = RenderCallback { _, _, _ -> frames.incrementAndGet() }
-        player.videoSurface().set(factory.videoSurfaces().newVideoSurface(bufferFormatCallback, renderCallback, true))
-
-        player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
-            override fun playing(mp: MediaPlayer) { playing.set(true) }
-            override fun error(mp: MediaPlayer) { errored.set(true) }
-            override fun lengthChanged(mp: MediaPlayer, newLength: Long) { length.set(newLength) }
-        })
-
-        player.audio().setVolume(0)
-        check(player.media().play(url)) { "vlcj play() returned false for $url" }
 
         val deadline = System.currentTimeMillis() + 30_000
         while (System.currentTimeMillis() < deadline) {
@@ -66,8 +54,8 @@ class VlcCallbackPlaybackTest {
         val f = frames.get(); val len = length.get()
         println("playback result: playing=${playing.get()} frames=$f length=${len}ms errored=${errored.get()}")
 
-        player.controls().stop()
         player.release()
+        player.awaitRelease()
 
         assertTrue(!errored.get(), "libVLC reported an error opening the media")
         assertTrue(playing.get(), "player never reached PLAYING")

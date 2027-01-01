@@ -1,16 +1,7 @@
 package io.github.kdroidfilter.composemediaplayer.vlc
 
-import uk.co.caprica.vlcj.factory.MediaPlayerFactory
-import uk.co.caprica.vlcj.log.LogLevel
-import uk.co.caprica.vlcj.player.base.MediaPlayer
-import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormat
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormatCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.RenderCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.format.RV32BufferFormat
 import java.awt.image.BufferedImage
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
@@ -108,21 +99,17 @@ class VmemSubtitleProbeTest {
         logAll: Boolean = false,
     ): ProbeResult {
         // Natives first (libvlccore preload, VLC_PLUGIN_PATH), then an instance this test controls.
-        VlcNativeInit.factory()
-        val factory = MediaPlayerFactory(*(listOf("--no-plugins-cache", "--verbose=2") + instanceArgs).toTypedArray())
         val interesting = listOf("spu", "blend", "text", "freetype", "vout", "vmem", "subs", "codec")
-        factory.application().newLog()?.apply {
-            setLevel(LogLevel.DEBUG)
-            addLogListener { level, module, _, _, _, _, _, message ->
-                val text = message?.trim().orEmpty()
-                val mod = module ?: "?"
+        val factory = VlcFactory(
+            VlcNativeInit.factory().api,
+            (listOf("--no-plugins-cache", "--verbose=2") + instanceArgs).toTypedArray(),
+            listener = { level, mod, text ->
                 if (logAll || interesting.any { mod.contains(it, true) || text.contains(it, true) }) {
-                    println("vlc[${level?.name}] $mod: $text")
+                    println("vlc[$level] $mod: $text")
                 }
-            }
-        }
-        val player = factory.mediaPlayers().newEmbeddedMediaPlayer()
-
+            },
+            debug = true,
+        )
         val frames = AtomicInteger(0)
         val playing = AtomicBoolean(false)
         var width = 0
@@ -131,29 +118,16 @@ class VmemSubtitleProbeTest {
         var bestPixels: IntArray? = null
         var lastPixels: IntArray? = null
 
-        val bufferFormatCallback = object : BufferFormatCallback {
-            override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
-                width = (sourceWidth + pad + 1) and 1.inv()
-                height = (sourceHeight + pad + 1) and 1.inv()
-                return if (planar) {
-                    BufferFormat(
-                        "I420", width, height,
-                        intArrayOf(width, width / 2, width / 2),
-                        intArrayOf(height, height / 2, height / 2),
-                    )
-                } else {
-                    RV32BufferFormat(width, height)
-                }
-            }
-
-            override fun allocatedBuffers(buffers: Array<ByteBuffer>) {}
-        }
-        val renderCallback = RenderCallback { _, buffers, format ->
+        val format = if (planar) VlcSurfaceFormat.Planar else VlcSurfaceFormat.Packed
+        val video = VlcVideoOutput(format, pad) { frame ->
             frames.incrementAndGet()
-            val buffer = buffers[0].duplicate().apply { rewind() }
-            val w = format.width
-            val h = format.height
-            val pitch = format.pitches[0]
+            val w = frame.width
+            val h = frame.height
+            width = w
+            height = h
+            val plane = frame.planes.first()
+            val pitch = plane.bitmap.rowBytes
+            val buffer = plane.address.getByteBuffer(0, pitch.toLong() * h)
             val pixels = IntArray(w * h)
             val row = ByteArray(pitch)
             var lit = 0
@@ -184,62 +158,62 @@ class VmemSubtitleProbeTest {
                 }
             }
         }
-        player.videoSurface().set(factory.videoSurfaces().newVideoSurface(bufferFormatCallback, renderCallback, true))
-        player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
-            override fun playing(mp: MediaPlayer) { playing.set(true) }
+        val player = VlcPlayer(factory, video, { type, _, _ ->
+            if (type == LibVlc.PLAYING) playing.set(true)
         })
+        try {
+            check(player.query {
+                setVolume(0)
+                open(file.absolutePath, mediaOptions.toTypedArray())
+            }.get()) { "libVLC could not open $file" }
+            val ready = System.currentTimeMillis() + 10_000
+            while (System.currentTimeMillis() < ready && !playing.get()) Thread.sleep(100)
+            Thread.sleep(500)
 
-        player.audio().setVolume(0)
-        check(player.media().play(file.absolutePath, *mediaOptions.toTypedArray())) {
-            "vlcj play() returned false for $file"
+            player.query { subtitles().firstOrNull()?.let { selectSubtitle(it.id) } }.get()
+
+            if (seekMs != null) {
+                player.query { setTime(seekMs) }.get()
+                Thread.sleep(800)
+            }
+            // Rate over a fixed wall-clock window: a pipeline that cannot keep up still advances the
+            // clock (the audio drives it) and simply delivers fewer pictures.
+            Thread.sleep(1_000)
+            fun lostCount() = player.query { checkNotNull(statistics()).picturesLost }.get()
+            val wall0 = System.currentTimeMillis()
+            val frames0 = frames.get()
+            val lost0 = lostCount()
+            Thread.sleep(measureMs)
+            val wallMs = System.currentTimeMillis() - wall0
+            val delivered = frames.get() - frames0
+            val result = ProbeResult(
+                frames = frames.get(),
+                litPixels = best,
+                fps = delivered * 1000.0 / wallMs,
+                lost = (lostCount() - lost0).coerceAtLeast(0),
+                spuTrack = player.query { subtitleId() }.get(),
+                size = "${width}x$height",
+            )
+
+            val pixels = if (seekMs != null) lastPixels else bestPixels
+            if (png != null && pixels != null && width > 0 && height > 0) {
+                BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
+                    .also { it.setRGB(0, 0, width, height, pixels, 0, width) }
+                    .let { ImageIO.write(it, "png", png) }
+                println("frame written to $png")
+            }
+
+            return result
+        } finally {
+            player.release()
+            player.awaitRelease()
+            factory.release()
         }
-        val ready = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < ready && !playing.get()) Thread.sleep(100)
-        Thread.sleep(500)
-
-        val tracks = runCatching { player.subpictures().trackDescriptions() }.getOrNull().orEmpty()
-        tracks.firstOrNull { it.id() >= 0 }?.let { player.subpictures().setTrack(it.id()) }
-
-        if (seekMs != null) {
-            player.controls().setTime(seekMs)
-            Thread.sleep(800)
-        }
-        // Rate over a fixed wall-clock window: a pipeline that cannot keep up still advances the
-        // clock (the audio drives it) and simply delivers fewer pictures.
-        Thread.sleep(1_000)
-        fun lostCount() = runCatching { player.media().info()?.statistics()?.picturesLost() ?: -1 }.getOrDefault(-1)
-        val wall0 = System.currentTimeMillis()
-        val frames0 = frames.get()
-        val lost0 = lostCount()
-        Thread.sleep(measureMs)
-        val wallMs = System.currentTimeMillis() - wall0
-        val delivered = frames.get() - frames0
-        val result = ProbeResult(
-            frames = frames.get(),
-            litPixels = best,
-            fps = delivered * 1000.0 / wallMs,
-            lost = (lostCount() - lost0).coerceAtLeast(0),
-            spuTrack = runCatching { player.subpictures().track() }.getOrDefault(-99),
-            size = "${width}x$height",
-        )
-
-        val pixels = if (seekMs != null) lastPixels else bestPixels
-        if (png != null && pixels != null && width > 0 && height > 0) {
-            BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-                .also { it.setRGB(0, 0, width, height, pixels, 0, width) }
-                .let { ImageIO.write(it, "png", png) }
-            println("frame written to $png")
-        }
-
-        player.controls().stop()
-        player.release()
-        factory.release()
-        return result
     }
 
     /** libVLC opens a path, not a stream, so the packaged fixture is unpacked next to the build. */
     private fun fixtureFile(): File {
-        val out = File.createTempFile("black-with-subtitle", ".mkv").apply { deleteOnExit() }
+        val out = File.createTempFile("film sous-titré ", ".mkv").apply { deleteOnExit() }
         val stream = checkNotNull(javaClass.getResourceAsStream("/$FIXTURE")) { "$FIXTURE missing" }
         stream.use { input -> out.outputStream().use { input.copyTo(it) } }
         return out

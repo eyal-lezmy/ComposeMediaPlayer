@@ -3,10 +3,8 @@ package io.github.kdroidfilter.composemediaplayer.vlc
 import com.sun.jna.Library
 import com.sun.jna.Native
 import io.github.kdroidfilter.composemediaplayer.util.buildLocalLogger
-import uk.co.caprica.vlcj.factory.MediaPlayerFactory
-import uk.co.caprica.vlcj.log.LogEventListener
-import uk.co.caprica.vlcj.log.LogLevel
-import uk.co.caprica.vlcj.log.NativeLog
+import com.sun.jna.Pointer
+import com.sun.jna.ptr.PointerByReference
 import java.io.File
 import java.net.JarURLConnection
 import java.nio.file.Files
@@ -21,7 +19,7 @@ internal val vlcLogger = buildLocalLogger("VlcNativeInit")
  * baked `LC_RPATH`, and the host process is `java` (no rpath either), so `@rpath` can't resolve on its
  * own. Fix: extract the libs + plugins to a cache dir, `System.load` **libvlccore first** by absolute
  * path — dyld then registers it under its install name `@rpath/libvlccore.dylib`, which satisfies both
- * libvlc and every plugin — point `jna.library.path` at libvlc for vlcj, and `VLC_PLUGIN_PATH` at the
+ * libvlc and every plugin — load libvlc by absolute path, and point `VLC_PLUGIN_PATH` at the
  * plugins so libvlccore finds them without a system VLC.
  *
  * **Changing the bundled libVLC version is not a drop-in.** Desktop subtitles reach the picture
@@ -37,7 +35,7 @@ object VlcNativeInit {
     }
 
     @Volatile
-    private var factory: MediaPlayerFactory? = null
+    private var factory: VlcFactory? = null
 
     /**
      * Receives libVLC's own log messages as `(level, module, message)` — set it **before** the first
@@ -83,26 +81,19 @@ object VlcNativeInit {
     private fun httpProxy(): String? = System.getenv("OKAMP_VLC_HTTP_PROXY")?.takeIf { it.isNotBlank() }
 
     /** Shared factory, initialised once. Throws with an actionable message if natives are missing. */
-    fun factory(): MediaPlayerFactory =
+    fun factory(): VlcFactory =
         factory ?: synchronized(this) {
             factory ?: createFactory().also { factory = it }
         }
 
-    private fun createFactory(): MediaPlayerFactory {
+    private fun createFactory(): VlcFactory {
         val dir = extractNatives()
         val libDir = File(dir, "lib")
 
         // 1. Preload libvlccore by absolute path so every @rpath/libvlccore.dylib reference resolves.
         System.load(File(libDir, "libvlccore.dylib").absolutePath)
 
-        // 2. Let vlcj/JNA discover libvlc.dylib from the same dir.
-        val existing = System.getProperty("jna.library.path")
-        System.setProperty(
-            "jna.library.path",
-            if (existing.isNullOrBlank()) libDir.absolutePath else "$existing${File.pathSeparator}${libDir.absolutePath}",
-        )
-
-        // 3. Point libvlccore at the bundled plugins (no system VLC, no cache scan of system paths).
+        // 2. Point libvlccore at the bundled plugins (no system VLC, no cache scan of system paths).
         val pluginsDir = File(dir, "plugins").absolutePath
         try {
             Native.load("c", LibC::class.java).setenv("VLC_PLUGIN_PATH", pluginsDir, 1)
@@ -111,47 +102,11 @@ object VlcNativeInit {
         }
 
         vlcLogger.d { "libVLC natives ready at $dir" }
-        return MediaPlayerFactory(*factoryArgs).also(::attachNativeLog)
-    }
-
-    /**
-     * The log and the listener bridging it to [nativeLogListener], kept for the life of the process.
-     *
-     * **Load-bearing references, not tidiness.** JNA allocates a native trampoline for the listener
-     * and keeps only a weak reference to it: once nothing on the Java side holds the listener, the
-     * GC frees that trampoline while libVLC still holds its address, and the next message crashes
-     * inside `vlc_vaLog` — measured 2026-08-16, `EXC_BAD_ACCESS … possible pointer authentication
-     * failure`, about 20 s into playback, with the whole stack in `libvlccore` → `jna…tmp`.
-     */
-    private var nativeLog: NativeLog? = null
-    private var nativeLogBridge: LogEventListener? = null
-
-    /**
-     * Forwards libVLC's messages to [nativeLogListener], from `WARNING` up — matching the
-     * `--verbose=1` the factory was built with, so nothing is generated only to be dropped here.
-     *
-     * The listener is called on libVLC's own logging thread, in the middle of whatever module is
-     * emitting: it must return immediately and must not throw back into native code.
-     */
-    private fun attachNativeLog(factory: MediaPlayerFactory) {
-        val listener = nativeLogListener ?: return
-        try {
-            val log = factory.application().newLog() ?: return
-            val bridge = LogEventListener { level, module, _, _, _, _, _, message ->
-                try {
-                    listener(level?.name ?: "?", module ?: "?", message?.trim().orEmpty())
-                } catch (_: Throwable) {
-                    // An exception crossing back into libVLC's logging thread would take the
-                    // process down for a diagnostic line. Losing the line is the cheaper failure.
-                }
-            }
-            log.setLevel(LogLevel.WARNING)
-            log.addLogListener(bridge)
-            nativeLog = log
-            nativeLogBridge = bridge
-        } catch (e: Throwable) {
-            vlcLogger.e { "could not attach the libVLC log: ${e.message}" }
-        }
+        val api = Native.load(
+            File(libDir, "libvlc.dylib").absolutePath, LibVlc::class.java,
+            mapOf(Library.OPTION_STRING_ENCODING to "UTF-8"),
+        )
+        return VlcFactory(api, factoryArgs, nativeLogListener)
     }
 
     /** Extract the vendored libs + plugins for this platform to a stable cache dir (idempotent). */
@@ -262,4 +217,43 @@ object VlcNativeInit {
         VlcNativeInit::class.java.getResourceAsStream(resource)?.use { s ->
             s.bufferedReader().readLines().map { it.trim() }.filter { it.isNotEmpty() }
         } ?: emptyList()
+}
+
+/** One shared instance for app playback. Probes own their separate instances. */
+class VlcFactory internal constructor(
+    internal val api: LibVlc,
+    args: Array<String>,
+    listener: ((String, String, String) -> Unit)? = null,
+    debug: Boolean = false,
+) {
+    private interface Printf : Library {
+        fun vsnprintf(buffer: ByteArray, capacity: Long, format: Pointer, args: Pointer?): Int
+    }
+
+    internal val instance = checkNotNull(api.libvlc_new(args.size, args)) { api.libvlc_errmsg() ?: "libvlc_new failed" }
+
+    // JNA holds callbacks weakly. Losing this reference while VLC was logging once crashed
+    // vlc_vaLog about 20 seconds into playback. Keep it through log_unset and release.
+    private val log = listener?.let { receive ->
+        val libc = Native.load("c", Printf::class.java)
+        LibVlc.Log { _, level, ctx, format, args ->
+            if (debug || level >= 3) callback(Unit) {
+                val module = PointerByReference()
+                // The context and va_list expire on return. Only this context accessor is
+                // valid here. Never call back into the player or retain a native argument.
+                api.libvlc_log_get_context(ctx, module, null, null)
+                val bytes = ByteArray(4096)
+                if (libc.vsnprintf(bytes, bytes.size.toLong(), format, args) >= 0) {
+                    val name = when (level) { 0 -> "DEBUG"; 2 -> "NOTICE"; 3 -> "WARNING"; else -> "ERROR" }
+                    receive(name, module.value?.getString(0, "UTF-8") ?: "?", Native.toString(bytes, "UTF-8").trim())
+                }
+            }
+        }.also { api.libvlc_log_set(instance, it, null) }
+    }
+
+    @JvmName("release")
+    internal fun release() {
+        if (log != null) api.libvlc_log_unset(instance)
+        api.libvlc_release(instance)
+    }
 }
